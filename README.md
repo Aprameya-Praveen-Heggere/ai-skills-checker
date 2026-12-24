@@ -25,3 +25,10 @@ Sample data is illustrative. Replace curriculum and roles with official sourced 
 From backend run pytest. From frontend run npm run build. Tests have not been executed by the author in a live dependency environment.
 ## Limitations
 No production deployment, institutional SSO, rate limiting, password reset, verified student enrollment, complete PII redaction, independent skill verification, automatic industry ingestion, RAG or vector search. Basic local auth and session expiry are implemented. No raw resume persistence. Saved evidence may contain personal information; use synthetic data only. No automatic selection/rejection. Historical assessments retain their original benchmark; dashboard aggregates latest saved reports, which may use different benchmark versions. No guarantee of placement readiness.
+
+## One-command local launch
+Copy `.env.example` to `.env`, replace the admin password, optionally supply Gemini key, then run `docker compose up --build`. Open http://localhost:5173. This is a local development deployment, not hardened production hosting.
+## Industry import and trends
+HOD can import a JSON array of postings, each with `role`, `skills` (array), `source` (unique posting URL or identifier), and `date` (YYYY-MM-DD). Exact duplicates are merged. Monthly counts are displayed; coverage is limited to imported postings. No live provider is configured. Skill aliases normalize common spelling variants; this is not embedding-based RAG.
+## CI
+GitHub Actions runs backend tests and frontend build on push. Check Actions for actual results.

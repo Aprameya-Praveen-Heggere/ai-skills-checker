@@ -1,0 +1,19 @@
+services:
+  backend:
+    build: ./backend
+    ports:
+      - '127.0.0.1:8000:8000'
+    environment:
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      DATABASE_URL: sqlite:////data/skills.db
+    volumes:
+      - skill_data:/data
+  frontend:
+    build: ./frontend
+    ports:
+      - '127.0.0.1:5173:5173'
+    depends_on:
+      - backend
+volumes:
+  skill_data:

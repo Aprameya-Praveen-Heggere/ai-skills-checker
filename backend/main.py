@@ -1,5 +1,6 @@
 import os, json, secrets, hashlib, hmac, re
 from datetime import datetime, timezone
+from sqlalchemy.pool import StaticPool
 from io import BytesIO
 from fastapi import FastAPI, UploadFile, File, HTTPException, Depends, Header
 from fastapi.middleware.cors import CORSMiddleware
@@ -10,7 +11,8 @@ from docx import Document
 from google import genai
 app=FastAPI(title="AI Skill Checker")
 app.add_middleware(CORSMiddleware,allow_origins=[os.getenv("FRONTEND_ORIGIN","http://localhost:5173")],allow_methods=["GET","POST","DELETE","PUT"],allow_headers=["Authorization","Content-Type"])
-db=create_engine(os.getenv("DATABASE_URL","sqlite:///./skills.db"),pool_pre_ping=True)
+url=os.getenv("DATABASE_URL","sqlite:///./skills.db")
+db=create_engine(url,pool_pre_ping=True,**({"poolclass":StaticPool,"connect_args":{"check_same_thread":False}} if url=="sqlite:///:memory:" else {}))
 with db.begin() as c:
     for sql in ["CREATE TABLE IF NOT EXISTS accounts (username VARCHAR(80) PRIMARY KEY, password TEXT NOT NULL, role VARCHAR(20) NOT NULL, batch VARCHAR(40) NOT NULL)", "CREATE TABLE IF NOT EXISTS sessions (token VARCHAR(64) PRIMARY KEY, username VARCHAR(80) NOT NULL, expires BIGINT NOT NULL)", "CREATE TABLE IF NOT EXISTS reports (id VARCHAR(64) PRIMARY KEY, username VARCHAR(80) NOT NULL, created TEXT NOT NULL, payload TEXT NOT NULL)", "CREATE TABLE IF NOT EXISTS config (id INTEGER PRIMARY KEY, payload TEXT NOT NULL)"]:
         c.execute(text(sql))
@@ -89,7 +91,10 @@ def update_benchmark(body:Benchmark,user=Depends(hod)):
     if not body.source.strip() or not body.updated.strip() or not body.roles or any(not v for v in body.roles.values()): raise HTTPException(400,"Provide source, date and nonempty role requirements")
     with db.begin() as c: c.execute(text("INSERT INTO config VALUES (1,:p) ON CONFLICT(id) DO UPDATE SET payload=:p"),{"p":body.model_dump_json()})
     return body
-def normalize(s): return s.strip().casefold()
+ALIASES={"postgres":"postgresql","js":"javascript","ts":"typescript","react.js":"react","reactjs":"react","rest api":"rest apis","restful api":"rest apis","amazon web services":"aws","continuous integration/continuous delivery":"ci/cd"}
+def normalize(s):
+    key=s.strip().casefold()
+    return ALIASES.get(key,key)
 def assess(skills,bench):
     names={normalize(s.name) for s in skills}
     curriculum={normalize(s) for s in bench["curriculum"]}
@@ -151,3 +156,30 @@ def dashboard(user=Depends(hod)):
         for s in {normalize(x) for x in p["skills"]}: demand[s]=demand.get(s,0)+1
     gaps=[{"skill":s,"student_count":counts.get(s,0),"posting_count":n} for s,n in sorted(demand.items(),key=lambda x:-x[1])]
     return {"registered":total,"analysed":len(latest),"beyond":beyond,"skills":counts,"batches":batches,"gaps":gaps,"posting_count":len(b.get("postings",[])),"source":b["source"],"updated":b["updated"]}
+
+@app.post("/industry/import")
+def import_industry(body:list[Posting],user=Depends(hod)):
+    from datetime import date
+    if not body or len(body)>5000: raise HTTPException(400,"Supply 1–5000 postings")
+    b=config()
+    combined={}
+    for p in [Posting(**x) for x in b.get("postings",[])]+body:
+        try: date.fromisoformat(p.date)
+        except ValueError: raise HTTPException(400,"Posting dates must be YYYY-MM-DD")
+        if not p.source.strip() or not p.role.strip() or not p.skills: raise HTTPException(400,"Each posting needs source, role and skills")
+        key=(p.source.strip(),p.role.strip().casefold(),p.date,tuple(sorted({normalize(s) for s in p.skills})))
+        combined[key]=p.model_dump()
+    b["postings"]=list(combined.values())
+    with db.begin() as c: c.execute(text("INSERT INTO config VALUES (1,:p) ON CONFLICT(id) DO UPDATE SET payload=:p"),{"p":json.dumps(b)})
+    return {"imported":len(body),"total":len(combined)}
+
+@app.get("/industry/trends")
+def trends(user=Depends(hod)):
+    months={}
+    for p in config().get("postings",[]):
+        month=p["date"][:7]
+        entry=months.setdefault(month,{"postings":0,"skills":{}})
+        entry["postings"]+=1
+        for s in {normalize(x) for x in p["skills"]}:
+            entry["skills"][s]=entry["skills"].get(s,0)+1
+    return [{"month":m,**v} for m,v in sorted(months.items())]
