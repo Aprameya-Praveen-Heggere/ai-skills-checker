@@ -6,6 +6,7 @@ services:
     environment:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      INDUSTRY_FEED_URL: ${INDUSTRY_FEED_URL:-}
       DATABASE_URL: sqlite:////data/skills.db
     volumes:
       - skill_data:/data

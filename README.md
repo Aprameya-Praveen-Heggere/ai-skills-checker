@@ -32,3 +32,6 @@ Copy `.env.example` to `.env`, replace the admin password, optionally supply Gem
 HOD can import a JSON array of postings, each with `role`, `skills` (array), `source` (unique posting URL or identifier), and `date` (YYYY-MM-DD). Exact duplicates are merged. Monthly counts are displayed; coverage is limited to imported postings. No live provider is configured. Skill aliases normalize common spelling variants; this is not embedding-based RAG.
 ## CI
 GitHub Actions runs backend tests and frontend build on push. Check Actions for actual results.
+
+## Approved feed automation
+Set INDUSTRY_FEED_URL to a department-approved HTTPS endpoint returning the same JSON array as the import editor. HOD can refresh on demand. For periodic imports, schedule `docker compose exec -T backend python refresh.py` using the host cron scheduler. No external provider is bundled; the feed must be supplied by the institution. Basic per-process request throttling and no-store response headers are enabled. This does not replace production security controls. Department workshop suggestions compare documented student coverage with posting prevalence and require human review.

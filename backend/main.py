@@ -1,4 +1,9 @@
 import os, json, secrets, hashlib, hmac, re
+from threading import Lock
+from collections import defaultdict
+from time import monotonic
+from fastapi import Request
+from fastapi.responses import JSONResponse
 from datetime import datetime, timezone
 from sqlalchemy.pool import StaticPool
 from io import BytesIO
@@ -10,6 +15,22 @@ import pymupdf
 from docx import Document
 from google import genai
 app=FastAPI(title="AI Skill Checker")
+_attempts=defaultdict(list)
+_lock=Lock()
+@app.middleware("http")
+async def protect(request:Request,call_next):
+    if request.url.path in {"/login","/register","/analyse"}:
+        key=(request.client.host if request.client else "unknown",request.url.path)
+        with _lock:
+            t=monotonic()
+            if len(_attempts)>10000: _attempts.clear()
+            _attempts[key]=[x for x in _attempts[key] if t-x<60]
+            if len(_attempts[key])>=15: return JSONResponse({"detail":"Too many requests; retry in a minute"},status_code=429)
+            _attempts[key].append(t)
+    response=await call_next(request)
+    response.headers["X-Content-Type-Options"]="nosniff"
+    response.headers["Cache-Control"]="no-store"
+    return response
 app.add_middleware(CORSMiddleware,allow_origins=[os.getenv("FRONTEND_ORIGIN","http://localhost:5173")],allow_methods=["GET","POST","DELETE","PUT"],allow_headers=["Authorization","Content-Type"])
 url=os.getenv("DATABASE_URL","sqlite:///./skills.db")
 db=create_engine(url,pool_pre_ping=True,**({"poolclass":StaticPool,"connect_args":{"check_same_thread":False}} if url=="sqlite:///:memory:" else {}))
@@ -22,6 +43,7 @@ def password(p):
     return s+":"+digest(p,s)
 def now(): return int(datetime.now(timezone.utc).timestamp())
 admin=os.getenv("ADMIN_PASSWORD")
+if admin and len(admin)<10: raise RuntimeError("ADMIN_PASSWORD must be at least 10 characters")
 if admin:
     with db.begin() as c:
         if not c.execute(text("SELECT username FROM accounts WHERE username='hod'")).first():
@@ -170,6 +192,7 @@ def import_industry(body:list[Posting],user=Depends(hod)):
         key=(p.source.strip(),p.role.strip().casefold(),p.date,tuple(sorted({normalize(s) for s in p.skills})))
         combined[key]=p.model_dump()
     b["postings"]=list(combined.values())
+    if len(combined)>20000: raise HTTPException(400,"Posting limit exceeded")
     with db.begin() as c: c.execute(text("INSERT INTO config VALUES (1,:p) ON CONFLICT(id) DO UPDATE SET payload=:p"),{"p":json.dumps(b)})
     return {"imported":len(body),"total":len(combined)}
 
@@ -183,3 +206,22 @@ def trends(user=Depends(hod)):
         for s in {normalize(x) for x in p["skills"]}:
             entry["skills"][s]=entry["skills"].get(s,0)+1
     return [{"month":m,**v} for m,v in sorted(months.items())]
+
+@app.get("/industry/recommendations")
+def department_recommendations(user=Depends(hod)):
+    d=dashboard(user)
+    if not d["analysed"] or not d["posting_count"]: return []
+    items=[]
+    for g in d["gaps"]:
+        demand=g["posting_count"]/d["posting_count"]
+        coverage=g["student_count"]/d["analysed"]
+        if demand>coverage:
+            items.append({"skill":g["skill"],"demand":round(demand*100),"coverage":round(coverage*100),"priority":round((demand-coverage)*100),"action":"Consider a practical workshop and validate demand with placement partners"})
+    return sorted(items,key=lambda x:-x["priority"])
+
+@app.post("/industry/refresh")
+def refresh_industry(user=Depends(hod)):
+    from industry import load_feed
+    try: postings=load_feed()
+    except Exception: raise HTTPException(502,"Configured industry feed unavailable or invalid")
+    return import_industry([Posting(**p) for p in postings],user)
