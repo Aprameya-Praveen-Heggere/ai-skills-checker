@@ -6,3 +6,6 @@ python-docx
 google-genai
 sqlalchemy
 psycopg[binary]
+
+pytest
+httpx
